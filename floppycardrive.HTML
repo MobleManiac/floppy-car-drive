@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Street Driving</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    body {
+      background: #111;
+      color: #fff;
+      font-family: 'Courier New', Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #game-container {
+      position: relative;
+      width: 640px;
+      height: 480px;
+      background: #000;
+      border: 4px solid #444;
+      box-shadow: 0 0 20px rgba(0,255,200,0.2);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+    }
+    #ui {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: bold;
+      color: #00ffcc;
+      text-shadow: 1px 1px #000;
+      pointer-events: none;
+    }
+    #controls-hint {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #aaa;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="game-container">
+    <div id="ui">
+      <span id="speedometer">SPEED: 0.0 UPP (0 MPH)</span>
+      <span id="odometer">DIST: 0.0 MI</span>
+    </div>
+    <canvas id="canvas" width="320" height="240"></canvas>
+  </div>
+
+  <div id="controls-hint">
+    [W / UP] Accelerate | [S / DOWN] Brake | [R] Reverse | [A/D or LEFT/RIGHT] Steer
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    const speedEl = document.getElementById('speedometer');
+    const odoEl = document.getElementById('odometer');
+
+    let keys = {};
+    let speed = 0; // Speed in UPP
+    let maxSpeed = 15; // Max speed in UPP
+    let maxReverseSpeed = -6; // Max reverse speed
+    let accel = 0.05;
+    let decel = 0.02;
+    let brake = 0.08;
+    let steerPos = 0;
+    let distance = 0;
+    let wheelAngle = 0;
+
+    // Low-quality blocky scenery
+    let scenery = [];
+    for(let i = 0; i < 15; i++) {
+      scenery.push({
+        z: i * 40,
+        side: i % 2 === 0 ? -1 : 1,
+        height: 20 + Math.random() * 40,
+        color: ['#ff0055', '#00ccff', '#ffcc00', '#00ff66', '#aa00ff'][Math.floor(Math.random() * 5)]
+      });
+    }
+
+    window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+    window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+    function update() {
+      // Acceleration, Braking, and Reverse
+      if (keys['w'] || keys['arrowup']) {
+        speed = Math.min(maxSpeed, speed + accel);
+      } else if (keys['r']) { // REVERSE Logic added here
+        speed = Math.max(maxReverseSpeed, speed - accel);
+      } else if (keys['s'] || keys['arrowdown']) { // BRAKE Logic
+        if (speed > 0) {
+          speed = Math.max(0, speed - brake);
+        } else if (speed < 0) {
+          speed = Math.min(0, speed + brake);
+        }
+      } else {
+        // Coasting friction
+        if (speed > 0) speed = Math.max(0, speed - decel);
+        if (speed < 0) speed = Math.min(0, speed + decel);
+      }
+
+      // 1 UPP = 12 MPH
+      let mph = speed * 12;
+
+      // Steering
+      if (keys['a'] || keys['arrowleft']) {
+        if (speed !== 0) steerPos -= 0.03 * (speed / maxSpeed);
+        wheelAngle = Math.max(-0.4, wheelAngle - 0.05);
+      } else if (keys['d'] || keys['arrowright']) {
+        if (speed !== 0) steerPos += 0.03 * (speed / maxSpeed);
+        wheelAngle = Math.min(0.4, wheelAngle + 0.05);
+      } else {
+        wheelAngle *= 0.7;
+      }
+
+      steerPos = Math.max(-1.2, Math.min(1.2, steerPos));
+
+      // Distance calculation uses absolute MPH so going backward still adds distance
+      distance += (Math.abs(mph) / 3600);
+
+      // Scenery movement (handles going backwards seamlessly)
+      scenery.forEach(s => {
+        s.z -= speed * 1.2;
+        if (s.z < 1) {
+          s.z += 600;
+        } else if (s.z > 600) {
+          s.z -= 600; // Sends objects back to the horizon when reversing
+        }
+      });
+
+      // UI Displays: Use absolute values so speed doesn't show as a negative number
+      let displaySpeed = Math.abs(speed);
+      let displayMph = Math.abs(mph);
+      let reverseText = speed < -0.1 ? " (REV)" : "";
+
+      speedEl.innerText = `SPEED: ${displaySpeed.toFixed(1)} UPP (${Math.round(displayMph)} MPH)${reverseText}`;
+      odoEl.innerText = `DIST: ${distance.toFixed(1)} MI`;
+    }
+
+    function draw() {
+      // Background
+      ctx.fillStyle = '#050510';
+      ctx.fillRect(0, 0, 320, 240);
+
+      const horizon = 110;
+
+      // Sky & Moon
+      ctx.fillStyle = '#222244';
+      ctx.fillRect(0, 0, 320, horizon);
+      ctx.fillStyle = '#ffffaa';
+      ctx.fillRect(250, 30, 16, 16);
+
+      // Ground
+      ctx.fillStyle = '#002200';
+      ctx.fillRect(0, horizon, 320, 240 - horizon);
+
+      // Pseudo-3D Road
+      const roadWidth = 160;
+      for (let y = horizon; y < 240; y++) {
+        let perspective = (y - horizon) / (240 - horizon);
+        let currentWidth = roadWidth * perspective;
+        let centerX = 160 - (steerPos * perspective * 200);
+
+        ctx.fillStyle = (Math.floor(y + distance * 100) % 20 < 10) ? '#222' : '#2a2a2a';
+        ctx.fillRect(centerX - currentWidth / 2, y, currentWidth, 1);
+
+        ctx.fillStyle = (Math.floor(y + distance * 100) % 20 < 10) ? '#003300' : '#001100';
+        ctx.fillRect(0, y, centerX - currentWidth / 2, 1);
+        ctx.fillRect(centerX + currentWidth / 2, y, 320 - (centerX + currentWidth / 2), 1);
+
+        if (Math.floor((y * 0.2) + (distance * 50)) % 2 === 0) {
+          ctx.fillStyle = '#ffcc00';
+          ctx.fillRect(centerX - 1, y, 2, 1);
+        }
+      }
+
+      // Blocky Buildings
+      scenery.sort((a, b) => b.z - a.z).forEach(s => {
+        if (s.z > 1 && s.z < 500) {
+          let scale = 120 / s.z;
+          let x = 160 + (s.side * 140 - steerPos * 200) * (scale / 2);
+          let y = horizon + (10 * scale);
+          let w = 40 * scale;
+          let h = s.height * scale;
+
+          if (x > -w && x < 320 + w) {
+            ctx.fillStyle = s.color;
+            ctx.fillRect(x - w / 2, y - h, w, h);
+            ctx.fillStyle = '#ffff55';
+            ctx.fillRect(x - w / 4, y - h + 4, w / 2, h / 3);
+          }
+        }
+      });
+
+      // Permanent Car Interior (Cockpit View)
+      ctx.fillStyle = '#151518';
+      ctx.beginPath();
+      ctx.moveTo(0, 240);
+      ctx.lineTo(0, 160);
+      ctx.lineTo(60, 150);
+      ctx.lineTo(260, 150);
+      ctx.lineTo(320, 160);
+      ctx.lineTo(320, 240);
+      ctx.fill();
+
+      // Window Frame
+      ctx.fillStyle = '#0a0a0c';
+      ctx.fillRect(0, 0, 25, 240);
+      ctx.fillRect(295, 0, 25, 240);
+      ctx.fillRect(0, 0, 320, 15);
+
+      // Dashboard & Speedo Needle
+      ctx.fillStyle = '#000';
+      ctx.fillRect(40, 165, 30, 20);
+      ctx.fillRect(250, 165, 30, 20);
+      ctx.fillRect(130, 160, 60, 30);
+
+      ctx.fillStyle = '#00ffcc';
+      ctx.fillRect(145, 170, 30, 4);
+      // Changed to Math.abs(speed) so the needle goes up in reverse too!
+      let needleX = 145 + (Math.abs(speed) / maxSpeed) * 30; 
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(needleX, 167, 2, 8);
+
+      // Blocky Steering Wheel
+      ctx.save();
+      ctx.translate(160, 210);
+      ctx.rotate(wheelAngle);
+
+      ctx.fillStyle = '#28282d';
+      ctx.fillRect(-35, -35, 70, 70);
+      ctx.fillStyle = '#151518';
+      ctx.fillRect(-25, -25, 50, 50);
+
+      ctx.fillStyle = '#333';
+      ctx.fillRect(-8, -8, 16, 25);
+      ctx.fillRect(-25, -4, 50, 8);
+
+      ctx.restore();
+    }
+
+    function gameLoop() {
+      update();
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+
+    gameLoop();
+  </script>
+</body>
+</html>
